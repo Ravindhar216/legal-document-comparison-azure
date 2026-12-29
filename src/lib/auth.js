@@ -1,4 +1,4 @@
-// Who may call: a signed-in person of this tenant, through the SharePoint app. App Service Authentication (infra/main.bicep)
+// Who is calling: a signed-in person of this tenant, through the SharePoint app (what they may do: access.js). App Service Authentication (infra/main.bicep)
 // refuses everyone else before the code runs. The same checks are repeated here, so that a changed or switched-off
 // Authentication setting never opens the backend.
 import { createPublicKey, verify } from "node:crypto";
@@ -50,4 +50,6 @@ export async function requireUser(request) {
   if (low(claims.tid) !== c.tenantId || !issuers.includes(low(claims.iss)) || ![c.clientId, `api://${c.clientId}`].includes(low(claims.aud))) throw refuse();
   // Only the SharePoint app, and only for a person: an application's own token has no scope.
   if (low(claims.azp || claims.appid) !== c.callerId || !String(claims.scp || "").split(" ").includes(SCOPE)) throw new UserError("Use this service from the Legal Document Comparison app in SharePoint.", 403);
+  if (!claims.oid) throw refuse();
+  return low(claims.oid);
 }

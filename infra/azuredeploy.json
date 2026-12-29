@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "15432998143223466208"
+      "templateHash": "15952422794918920050"
     }
   },
   "parameters": {
@@ -124,22 +124,22 @@
   "variables": {
     "$fxv#0": {
       "repo": "Ravindhar216/legal-document-comparison-azure",
-      "tag": "v2.0.0",
+      "tag": "v2.1.0",
       "clientId": "1935e009-9f99-43ef-b299-dc726b8cfe64"
     },
     "$fxv#1": {
       "repo": "Ravindhar216/legal-document-comparison-azure",
-      "tag": "v2.0.0",
+      "tag": "v2.1.0",
       "clientId": "1935e009-9f99-43ef-b299-dc726b8cfe64"
     },
     "$fxv#2": {
       "repo": "Ravindhar216/legal-document-comparison-azure",
-      "tag": "v2.0.0",
+      "tag": "v2.1.0",
       "clientId": "1935e009-9f99-43ef-b299-dc726b8cfe64"
     },
     "$fxv#3": {
       "repo": "Ravindhar216/legal-document-comparison-azure",
-      "tag": "v2.0.0",
+      "tag": "v2.1.0",
       "clientId": "1935e009-9f99-43ef-b299-dc726b8cfe64"
     },
     "newAi": "[equals(parameters('aiMode'), 'new')]",
@@ -156,6 +156,7 @@
       "law": "[format('log-{0}-{1}', parameters('appName'), variables('suffix'))]"
     },
     "deployContainer": "app-package",
+    "accessContainer": "app-access",
     "spHost": "[split(parameters('siteUrl'), '/')[2]]",
     "roles": {
       "blobOwner": "b7e6dc6d-f1e8-4753-8033-0f276bb0955b",
@@ -194,6 +195,14 @@
       "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
       "apiVersion": "2023-05-01",
       "name": "[format('{0}/{1}/{2}', variables('names').storage, 'default', variables('deployContainer'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices', variables('names').storage, 'default')]"
+      ]
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}/{2}', variables('names').storage, 'default', variables('accessContainer'))]",
       "dependsOn": [
         "[resourceId('Microsoft.Storage/storageAccounts/blobServices', variables('names').storage, 'default')]"
       ]
@@ -354,6 +363,8 @@
         "ENTRA_TENANT_ID": "[tenant().tenantId]",
         "ENTRA_CLIENT_ID": "[parameters('entraClientId')]",
         "ENTRA_CALLER_ID": "[parameters('callerClientId')]",
+        "OWNER_USER_IDS": "[deployer().objectId]",
+        "ACCESS_LIST_URL": "[format('{0}{1}/ai-access.json', reference(resourceId('Microsoft.Storage/storageAccounts', variables('names').storage), '2023-05-01').primaryEndpoints.blob, variables('accessContainer'))]",
         "AZURE_OPENAI_ENDPOINT": "[if(variables('newAi'), reference(resourceId('Microsoft.CognitiveServices/accounts', variables('names').aoai), '2024-10-01').endpoint, reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('existingAoaiSubscriptionId'), variables('existingAiGroup')), 'Microsoft.Resources/deployments', 'existing-aoai-role'), '2025-04-01').outputs.endpoint.value)]",
         "AZURE_OPENAI_DEPLOYMENT": "[if(variables('newAi'), parameters('partAModel'), parameters('existingPartADeployment'))]",
         "AZURE_OPENAI_COMPARE_DEPLOYMENT": "[if(variables('newAi'), variables('partBDeployment'), parameters('existingPartBDeployment'))]",
@@ -474,6 +485,7 @@
         "remoteBuild": false
       },
       "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('names').storage, 'default', variables('accessContainer'))]",
         "[resourceId('Microsoft.Web/sites/config', variables('names').func, 'authsettingsV2')]",
         "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('names').storage, 'default', variables('deployContainer'))]",
         "[resourceId('Microsoft.Web/sites', variables('names').func)]",

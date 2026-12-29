@@ -1,6 +1,6 @@
 // Reads the Function App settings. None of them is a secret: the backend signs in to Azure OpenAI with its managed identity,
 // and people sign in to the backend with Microsoft Entra ID. It has no access to SharePoint.
-const REQUIRED = ["ENTRA_TENANT_ID", "ENTRA_CLIENT_ID", "ENTRA_CALLER_ID", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT", "AZURE_OPENAI_API_VERSION"];
+const REQUIRED = ["ENTRA_TENANT_ID", "ENTRA_CLIENT_ID", "ENTRA_CALLER_ID", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT", "AZURE_OPENAI_API_VERSION", "OWNER_USER_IDS", "ACCESS_LIST_URL"];
 
 let cached;
 
@@ -13,6 +13,8 @@ export function getConfig() {
     tenantId: process.env.ENTRA_TENANT_ID.toLowerCase(),
     clientId: process.env.ENTRA_CLIENT_ID.toLowerCase(), // the application people get a token for
     callerId: process.env.ENTRA_CALLER_ID.toLowerCase(), // SharePoint's own application, which asks for that token
+    ownerIds: process.env.OWNER_USER_IDS.toLowerCase().split(",").map((x) => x.trim()).filter(Boolean), // who ran the deployment
+    accessUrl: process.env.ACCESS_LIST_URL, // the list of people who may use the AI
     aoaiEndpoint: process.env.AZURE_OPENAI_ENDPOINT.replace(/\/+$/, ""),
     aoaiDeployment: process.env.AZURE_OPENAI_DEPLOYMENT,
     // Part B (comparison) model; falls back to the Part A model.

@@ -1,7 +1,8 @@
 // AI backend of Legal Document Comparison (Clause AI + AI contract check).
 // Deployed by an Owner of the subscription, normally from the setup window of the SharePoint app. There is no step afterwards:
 // - the backend has no access to SharePoint. The app sends it the document and the rules with each request;
-// - people sign in to it with Microsoft Entra ID. There is no function key and no other secret to copy or store.
+// - people sign in to it with Microsoft Entra ID. There is no function key and no other secret to copy or store;
+// - only the person who deploys it, and the people the app sends from its SharePoint groups, may use the AI.
 // This template must never contain Microsoft.Graph resources: the token SharePoint gets for Azure may not grant permissions,
 // and the whole deployment would then end as Failed.
 // Build: az bicep build --file infra/main.bicep --outfile infra/azuredeploy.json
@@ -67,6 +68,7 @@ var names = {
   law: 'log-${appName}-${suffix}'
 }
 var deployContainer = 'app-package'
+var accessContainer = 'app-access'
 var spHost = split(siteUrl, '/')[2]
 
 // ---------- storage (identity-based, no keys) ----------
@@ -89,6 +91,11 @@ resource blobSvc 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
 resource container 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
   parent: blobSvc
   name: deployContainer
+}
+
+resource accessList 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobSvc
+  name: accessContainer
 }
 
 // ---------- monitoring ----------
@@ -187,6 +194,8 @@ resource settings 'Microsoft.Web/sites/config@2024-04-01' = {
     ENTRA_TENANT_ID: tenant().tenantId
     ENTRA_CLIENT_ID: entraClientId
     ENTRA_CALLER_ID: callerClientId
+    OWNER_USER_IDS: deployer().objectId // Azure fills it in: the person who runs this deployment
+    ACCESS_LIST_URL: '${storage.properties.primaryEndpoints.blob}${accessContainer}/ai-access.json'
     AZURE_OPENAI_ENDPOINT: newAi ? aoai!.properties.endpoint : existingAi!.outputs.endpoint
     AZURE_OPENAI_DEPLOYMENT: newAi ? partAModel : existingPartADeployment
     AZURE_OPENAI_COMPARE_DEPLOYMENT: newAi ? partBDeployment : existingPartBDeployment
@@ -265,7 +274,7 @@ resource code 'Microsoft.Web/sites/extensions@2024-04-01' = {
   parent: func
   name: 'onedeploy'
   properties: { packageUri: packageUri, remoteBuild: false }
-  dependsOn: [rStorage, settings, auth, container]
+  dependsOn: [rStorage, settings, auth, container, accessList]
 }
 
 // ---------- read by the SharePoint app; none is a secret ----------

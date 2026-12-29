@@ -4,6 +4,7 @@ import { app } from "@azure/functions";
 import { processDocument } from "../lib/pipeline.js";
 import { compareDocument } from "../lib/compare.js";
 import { requireUser } from "../lib/auth.js";
+import { readAccess, requireAccess, saveAccess } from "../lib/access.js";
 import { readJson } from "../lib/request.js";
 import { UserError } from "../lib/errors.js";
 import { runSetupCheck } from "../lib/setup.js";
@@ -17,10 +18,11 @@ const HEADERS = {
 };
 const json = (status, body) => ({ status, headers: HEADERS, body: JSON.stringify(body) });
 
-export const handle = (work) => async (request, context) => {
+export const handle = (work, level = "user") => async (request, context) => {
   try {
-    await requireUser(request);
-    return json(200, await work(request, (m) => context.log(m)));
+    const person = await requireUser(request);
+    await requireAccess(person, level); // before anything is read or sent to the AI
+    return json(200, await work(request, (m) => context.log(m), person));
   } catch (e) {
     if (e instanceof UserError) return json(e.status, { error: e.message });
     context.error(`Unhandled error: ${e.message}`); // messages never contain document text or a token
@@ -28,10 +30,13 @@ export const handle = (work) => async (request, context) => {
   }
 };
 
-const route = (name, method, path, work) => app.http(name, { methods: [method], authLevel: "anonymous", route: path, handler: handle(work) });
+const route = (name, method, path, work, level) => app.http(name, { methods: [method], authLevel: "anonymous", route: path, handler: handle(work, level) });
 
 // Part A: a template in, drafted clauses out. The app saves them.
 route("process", "POST", "process", async (request, log) => processDocument(await readJson(request), log));
 // Part B: a contract and the rules of a published standard in, findings out.
 route("compare", "POST", "compare", async (request, log) => compareDocument(await readJson(request), log));
-route("setupCheck", "GET", "setup/check", () => runSetupCheck());
+route("setupCheck", "GET", "setup/check", () => runSetupCheck(), "admin");
+// Who may use the AI: the app sends the people of its SharePoint groups. Answers with numbers only.
+route("accessSave", "PUT", "access", async (request, log, person) => saveAccess(await readJson(request), person, log), "admin");
+route("accessRead", "GET", "access", async () => { const a = await readAccess(); return { saved: a.saved, admins: a.admins.size, users: a.users.size }; }, "admin");

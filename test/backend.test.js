@@ -5,9 +5,10 @@ import { createServer } from "node:http";
 import { generateKeyPairSync, sign } from "node:crypto";
 
 const TENANT = "11111111-1111-1111-1111-111111111111", APP = "22222222-2222-2222-2222-222222222222", SP = "33333333-3333-3333-3333-333333333333";
+const OWNER = "aaaaaaaa-0000-0000-0000-000000000001", ADMIN = "aaaaaaaa-0000-0000-0000-000000000002", USER = "aaaaaaaa-0000-0000-0000-000000000003", STRANGER = "aaaaaaaa-0000-0000-0000-000000000004";
 const good = generateKeyPairSync("rsa", { modulusLength: 2048 }), other = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const realFetch = globalThis.fetch;
-let ai = () => ({}), aiStatus = 200, aiCalls = [], outside = [], keyReads = 0;
+let ai = () => ({}), aiStatus = 200, aiCalls = [], outside = [], keyReads = 0, stored, storageStatus = 0;
 
 const server = createServer((req, res) => {
   let body = "";
@@ -15,6 +16,11 @@ const server = createServer((req, res) => {
   req.on("end", () => {
     res.setHeader("content-type", "application/json");
     if (req.url.startsWith("/identity")) return res.end(JSON.stringify({ access_token: "made-up", expires_on: Math.floor(Date.now() / 1000) + 3600 }));
+    if (req.url === "/store/list.json") {
+      if (storageStatus) { res.statusCode = storageStatus; return res.end("{}"); }
+      if (req.method === "PUT") { stored = body; res.statusCode = 201; return res.end(); }
+      res.statusCode = stored ? 200 : 404; return res.end(stored || "{}");
+    }
     const sent = JSON.parse(body);
     aiCalls.push(sent);
     res.statusCode = aiStatus;
@@ -23,7 +29,7 @@ const server = createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
-Object.assign(process.env, { ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: APP, ENTRA_CALLER_ID: SP, AZURE_OPENAI_ENDPOINT: base, AZURE_OPENAI_DEPLOYMENT: "model-a", AZURE_OPENAI_COMPARE_DEPLOYMENT: "model-b", AZURE_OPENAI_API_VERSION: "x", IDENTITY_ENDPOINT: `${base}/identity`, IDENTITY_HEADER: "h", MAX_FILE_MB: "1" });
+Object.assign(process.env, { ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: APP, ENTRA_CALLER_ID: SP, AZURE_OPENAI_ENDPOINT: base, AZURE_OPENAI_DEPLOYMENT: "model-a", AZURE_OPENAI_COMPARE_DEPLOYMENT: "model-b", AZURE_OPENAI_API_VERSION: "x", IDENTITY_ENDPOINT: `${base}/identity`, IDENTITY_HEADER: "h", OWNER_USER_IDS: OWNER, ACCESS_LIST_URL: `${base}/store/list.json`, MAX_FILE_MB: "1" });
 globalThis.fetch = async (url, init) => {
   if (String(url) === `https://login.microsoftonline.com/${TENANT}/discovery/v2.0/keys`) { keyReads++; return new Response(JSON.stringify({ keys: [{ ...good.publicKey.export({ format: "jwk" }), kid: "k1" }] })); }
   if (!String(url).startsWith(base)) { outside.push(String(url)); throw new Error("blocked"); }
@@ -34,18 +40,19 @@ const { readJson } = await import("../src/lib/request.js");
 const { processDocument } = await import("../src/lib/pipeline.js");
 const { compareDocument } = await import("../src/lib/compare.js");
 const { runSetupCheck } = await import("../src/lib/setup.js");
+const { saveAccess } = await import("../src/lib/access.js");
 test.after(() => server.close());
 
 const b = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const now = () => Math.floor(Date.now() / 1000);
 const token = (over = {}, { key = good, head = { alg: "RS256", kid: "k1" } } = {}) => {
-  const p = `${b(head)}.${b({ aud: APP, iss: `https://login.microsoftonline.com/${TENANT}/v2.0`, tid: TENANT, azp: SP, scp: "user_impersonation", exp: now() + 3600, nbf: now() - 10, ...over })}`;
+  const p = `${b(head)}.${b({ aud: APP, iss: `https://login.microsoftonline.com/${TENANT}/v2.0`, tid: TENANT, oid: OWNER, azp: SP, scp: "user_impersonation", exp: now() + 3600, nbf: now() - 10, ...over })}`;
   return `${p}.${sign("RSA-SHA256", Buffer.from(p), key.privateKey).toString("base64url")}`;
 };
 const logs = [];
 const context = { log: (m) => logs.push(m), error: (m) => logs.push(m) };
-const call = async (work, body, auth = `Bearer ${token()}`) => {
-  const r = await handle(work)(new Request("http://x/", { method: "POST", headers: auth ? { authorization: auth } : {}, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) }), context);
+const call = async (work, body, auth = `Bearer ${token()}`, level = undefined) => {
+  const r = await handle(work, level)(new Request("http://x/", { method: "POST", headers: auth ? { authorization: auth } : {}, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) }), context);
   return { status: r.status, body: JSON.parse(r.body) };
 };
 const process_ = async (q, log) => processDocument(await readJson(q), log);
@@ -64,7 +71,7 @@ test("authorization: only a signed-in person of this tenant, through SharePoint"
     "other signer": `Bearer ${token({}, { key: other })}`, "unknown key": `Bearer ${token({}, { head: { alg: "RS256", kid: "k9" } })}`,
     "no signature": `Bearer ${b({ alg: "none", kid: "k1" })}.${token().split(".")[1]}.x`, "HS256": `Bearer ${token({}, { head: { alg: "HS256", kid: "k1" } })}`,
     "expired": `Bearer ${token({ exp: now() - 1000 })}`, "no expiry": `Bearer ${token({ exp: undefined })}`, "not valid yet": `Bearer ${token({ nbf: now() + 1000 })}`,
-    "other audience": `Bearer ${token({ aud: "https://graph.microsoft.com" })}`, "other tenant": `Bearer ${token({ tid: SP })}`, "other issuer": `Bearer ${token({ iss: "https://evil.example/" })}`,
+    "other audience": `Bearer ${token({ aud: "https://graph.microsoft.com" })}`, "other tenant": `Bearer ${token({ tid: SP })}`, "no person ID": `Bearer ${token({ oid: undefined })}`, "other issuer": `Bearer ${token({ iss: "https://evil.example/" })}`,
   };
   for (const [name, auth] of Object.entries(refused)) assert.equal((await call(ok, undefined, auth)).status, 401, name);
   assert.equal((await call(ok, undefined, `Bearer ${token({ azp: APP })}`)).status, 403, "another application");
@@ -117,12 +124,12 @@ test("bad requests get a plain message and never reach the AI", async () => {
 test("setup check: ready only when both models answer; waiting for Azure is said plainly", async () => {
   ai = () => ({ ok: true });
   const ready = await call(() => runSetupCheck());
-  assert.deepEqual([ready.body.ready, ready.body.checks.length], [true, 3]);
+  assert.deepEqual([ready.body.ready, ready.body.checks.length], [true, 4]);
   aiStatus = 401;
   const wait = await call(() => runSetupCheck());
   aiStatus = 200;
   assert.equal(wait.body.ready, false);
-  assert.match(wait.body.checks[1].detail, /still giving/);
+  assert.match(wait.body.checks[2].detail, /still giving/);
 });
 
 test("nothing outside Azure OpenAI and Microsoft's sign-in keys is called, and logs hold no document text or token", async () => {
@@ -130,4 +137,43 @@ test("nothing outside Azure OpenAI and Microsoft's sign-in keys is called, and l
   assert.deepEqual([broken.status, /inner detail/.test(broken.body.error)], [500, false]);
   assert.deepEqual(outside, []);
   assert.doesNotMatch(logs.join("\n"), /undisputed invoice|eyJ/);
+});
+
+const as = (oid) => `Bearer ${token({ oid })}`;
+const save = async (q, log, person) => saveAccess(await readJson(q), person, log);
+
+test("only the owner and the listed people reach the AI; the rest of the organization gets 403 and costs nothing", async () => {
+  ai = () => ({ code: "A", title: "Pay", type: "Commercial", department: "Finance", risk: "medium", preferred: "a", fallback: "b", redLine: "c", keywords: [], confidence: 0.9 });
+  const ask = (who) => call(process_, { document: doc(TEXT), contractType: "NDA", departments: ["Finance"], categories: ["Commercial"] }, as(who));
+  aiCalls = [];
+  for (const who of [ADMIN, USER, STRANGER]) assert.equal((await ask(who)).status, 403, "no list yet: closed");
+  assert.equal(aiCalls.length, 0);
+  assert.equal((await ask(OWNER)).status, 200);
+
+  assert.equal((await call(save, { admins: [ADMIN], users: [USER] }, as(STRANGER), "admin")).status, 403, "a stranger cannot add themselves");
+  assert.deepEqual((await call(save, { admins: [ADMIN], users: [USER.toUpperCase(), USER] }, as(OWNER), "admin")).body, { admins: 1, users: 1 });
+  assert.equal((await ask(USER)).status, 200);
+  assert.equal((await ask(ADMIN)).status, 200);
+  assert.equal((await call(save, { admins: [USER], users: [] }, as(USER), "admin")).status, 403, "a user cannot become an administrator");
+  assert.equal((await call(() => runSetupCheck(), undefined, as(USER), "admin")).status, 403, "the setup check uses the AI: administrators only");
+  aiCalls = [];
+  const no = await ask(STRANGER);
+  assert.deepEqual([no.status, aiCalls.length], [403, 0]);
+  assert.match(no.body.error, /administrator/);
+
+  assert.equal((await call(save, { admins: [ADMIN], users: [] }, as(ADMIN), "admin")).status, 200, "an administrator updates the list");
+  assert.equal((await ask(USER)).status, 403, "removed");
+});
+
+test("the list accepts object IDs only, and storage problems keep the door closed", async () => {
+  for (const bad of [{}, { admins: "x", users: [] }, { admins: ["a@contoso.com"], users: [] }, { admins: [], users: [], owners: [] }, { admins: [], users: Array(20001).fill(USER) }])
+    assert.equal((await call(save, bad, as(OWNER), "admin")).status, 400);
+  await call(save, { admins: [ADMIN], users: [USER] }, as(OWNER), "admin");
+  storageStatus = 403;
+  aiCalls = [];
+  assert.equal((await call(process_, { document: doc(TEXT), contractType: "NDA" }, as(USER))).status, 500);
+  assert.equal(aiCalls.length, 0);
+  assert.equal((await call(save, { admins: [ADMIN], users: [] }, as(OWNER), "admin")).status, 503);
+  storageStatus = 0;
+  assert.equal(outside.length, 0);
 });

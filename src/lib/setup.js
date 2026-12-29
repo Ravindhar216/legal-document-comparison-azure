@@ -1,6 +1,7 @@
 // Setup check, called by the app after the installation: does the AI model answer? Changes nothing.
 import { getConfig } from "./config.js";
 import { chatJson } from "./ai.js";
+import { readAccess } from "./access.js";
 
 const PING_SCHEMA = {
   name: "ping",
@@ -23,6 +24,9 @@ async function aiCheck(name, deployment) {
 export async function runSetupCheck() {
   const c = getConfig();
   const checks = [{ name: "Microsoft sign-in", ok: true, detail: "Your sign-in was accepted." }];
+  const list = { name: "List of people who may use AI", ok: true, detail: "Can be read." };
+  await readAccess().catch(() => Object.assign(list, { ok: false, detail: "Azure is still giving the backend access to its storage. This can take up to 10 minutes." }));
+  checks.push(list);
   checks.push(await aiCheck("AI model for Clause AI", c.aoaiDeployment));
   if (c.compareDeployment !== c.aoaiDeployment) checks.push(await aiCheck("AI model for AI contract check", c.compareDeployment));
   return { ready: checks.every((x) => x.ok), checks };

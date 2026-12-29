@@ -61,5 +61,9 @@ assignments: Storage Blob Data Owner, Queue and Table Data Contributor, Monitori
 User. No Microsoft Graph or SharePoint permission. Browsers may call it from the customer's SharePoint host only.
 
 ### Who can use it
-Every person of the customer's tenant, through SharePoint. To limit it, an administrator opens Enterprise applications > the AI
-sign-in > Properties > Assignment required, and adds the people or groups.
+Only the person who ran the deployment, and the people in the app's SharePoint groups. The app sends their Entra object IDs when
+the setup finishes, when an administrator changes a role, and with Settings > AI features > Update people. Everybody else of the
+tenant gets HTTP 403 before anything is sent to the AI model. The list is kept in the backend's own storage account. It needs no
+Azure role for normal users. A removed person is out within one minute.
+
+As a second lock, an Entra administrator can also set Enterprise applications > the AI sign-in > Assignment required.

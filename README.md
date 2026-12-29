@@ -8,7 +8,7 @@ One-click Azure template for the Contract AI backend used by the Legal Document 
 Documents arrive with each request, are read in memory and are never stored. The backend has **no access to SharePoint** and
 **no function key**: people sign in with Microsoft Entra ID, and the backend uses its managed identity for Azure OpenAI.
 
-[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2FRavindhar216%2Flegal-document-comparison-azure%2Fv2.0.0%2Finfra%2Fazuredeploy.json/createUIDefinitionUri/https%3A%2F%2Fraw.githubusercontent.com%2FRavindhar216%2Flegal-document-comparison-azure%2Fv2.0.0%2Finfra%2FcreateUiDefinition.json)
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2FRavindhar216%2Flegal-document-comparison-azure%2Fv2.1.0%2Finfra%2Fazuredeploy.json/createUIDefinitionUri/https%3A%2F%2Fraw.githubusercontent.com%2FRavindhar216%2Flegal-document-comparison-azure%2Fv2.1.0%2Finfra%2FcreateUiDefinition.json)
 
 ## Normal installation: from the SharePoint app
 
@@ -27,6 +27,7 @@ Full guide: [docs/TEMPLATE.md](docs/TEMPLATE.md)
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/setup/check` | Does the AI model answer? |
+| GET | `/api/setup/check` | Does the AI model answer? Administrators only |
+| GET, PUT | `/api/access` | Who may use the AI. Administrators only |
 | POST | `/api/process` | Draft clauses from a template document |
 | POST | `/api/compare` | Check a contract against the rules of a published standard |
