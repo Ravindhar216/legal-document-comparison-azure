@@ -1,0 +1,11 @@
+.env
+.env.example
+.git*
+.vscode
+local.settings.json
+scripts/
+*.html
+*.zip
+test/
+infra/
+docs/
