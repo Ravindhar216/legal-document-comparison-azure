@@ -103,6 +103,48 @@ test("compare: checks the sent document against the sent rules", async () => {
   assert.equal(r.body.standard.version, "v4");
 });
 
+test("compare: one harmless term never hides a harmful one for the other party", async () => {
+  const text = "6. Termination\nThe Supplier may terminate this Agreement at any time without notice. The Customer may terminate by giving ninety (90) days' written notice.\n";
+  const rule = { ...RULE, code: "TERM-02", title: "Termination", preferred: "Either party may terminate by giving thirty (30) days' written notice.", fallback: "Either party may terminate by giving written notice longer than thirty (30) days.", redLine: "Any change that gives the other party a shorter notice period than thirty (30) days." };
+  const check = async (answer, over = {}, body = text) => {
+    ai = () => ({ matchedClause: "C1", analysis: "90 days vs under 30 days: 90 < 30 is false, not met.", verdict: "within_fallback", quote: "The Customer may terminate by giving ninety (90) days' written notice", explanation: "The Customer has 90 days.", confidence: 0.97, ...answer });
+    const r = await call(compare, { document: doc(body), standard: { ...STANDARD, rules: [{ ...rule, ...over }] }, ourRole: "Customer" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return { finding: r.body.findingsJson.findings[0], summary: r.body.summary };
+  };
+  const ours = { who: "us", statement: "The Customer may end the agreement with 90 days' notice", quote: "The Customer may terminate by giving ninety (90) days' written notice", test: "90 days vs under 30 days: 90 < 30 is false, not met.", result: "fallback" };
+  const theirs = { who: "other_party", statement: "The Supplier may end the agreement at any time without notice", quote: "The Supplier may terminate this Agreement at any time without notice", test: "0 days vs under 30 days: 0 < 30, met.", result: "red_line" };
+
+  // The AI tests both parties but still concludes too mildly: the worst term decides.
+  for (const terms of [[ours, theirs], [theirs, ours]]) {
+    const { finding: f, summary } = await check({ terms });
+    assert.deepEqual([f.verdict, f.redLine, f.severity, f.needsReview, summary.redLinesCrossed], ["crosses_red_line", true, "high", true, 1]);
+    assert.equal(f.proposed, theirs.quote);
+    assert.match(f.description, /^The Supplier may end the agreement at any time without notice\. /);
+    assert.equal(f.confidence, 0.97, "\"is false\" in the test of another term is no doubt about the red line");
+  }
+  // The AI is right by itself: nothing to add.
+  const right = (await check({ terms: [ours, theirs], verdict: "crosses_red_line", quote: theirs.quote, explanation: "No notice." })).finding;
+  assert.deepEqual([right.verdict, right.needsReview, right.description], ["crosses_red_line", false, "No notice."]);
+  // The live mistake of 2026-12-30: the Supplier's right was not tested at all.
+  for (const terms of [undefined, [], [ours]]) {
+    const { finding: f } = await check({ terms });
+    assert.deepEqual([f.verdict, f.severity, f.needsReview], ["unclear", "medium", true]);
+    assert.match(f.reviewReasons.join(), /without notice/);
+  }
+  // Tested and harmless, or already allowed by the standard: the verdict stays.
+  assert.equal((await check({ terms: [ours, { ...theirs, result: "fallback" }] })).finding.verdict, "within_fallback");
+  assert.equal((await check({ terms: [ours] }, { fallback: "Either party may terminate without notice." })).finding.verdict, "within_fallback");
+  // A stricter overall verdict is never softened, and a doubtful red line still goes to a person.
+  assert.equal((await check({ terms: [ours], verdict: "outside_fallback" })).finding.verdict, "outside_fallback");
+  const equal = (await check({ terms: [{ ...ours, test: "30 days vs under 30 days: 30 < 30 is false", result: "red_line" }], verdict: "crosses_red_line" })).finding;
+  assert.deepEqual([equal.needsReview, equal.confidence], [true, 0.45]);
+  // A quote that is not in the clause is reported, also when the term decided.
+  assert.match((await check({ terms: [{ ...theirs, quote: "made-up words" }] })).finding.reviewReasons.join(), /word for word/);
+  // The AI is asked for the terms.
+  assert.ok(aiCalls.at(-1).response_format.json_schema.schema.required.includes("terms"));
+});
+
 test("bad requests get a plain message and never reach the AI", async () => {
   aiCalls = [];
   const cases = [

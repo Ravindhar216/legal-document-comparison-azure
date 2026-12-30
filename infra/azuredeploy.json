@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "15952422794918920050"
+      "templateHash": "1758409365799357968"
     }
   },
   "parameters": {
@@ -124,22 +124,22 @@
   "variables": {
     "$fxv#0": {
       "repo": "Ravindhar216/legal-document-comparison-azure",
-      "tag": "v2.1.0",
+      "tag": "v2.1.1",
       "clientId": "1935e009-9f99-43ef-b299-dc726b8cfe64"
     },
     "$fxv#1": {
       "repo": "Ravindhar216/legal-document-comparison-azure",
-      "tag": "v2.1.0",
+      "tag": "v2.1.1",
       "clientId": "1935e009-9f99-43ef-b299-dc726b8cfe64"
     },
     "$fxv#2": {
       "repo": "Ravindhar216/legal-document-comparison-azure",
-      "tag": "v2.1.0",
+      "tag": "v2.1.1",
       "clientId": "1935e009-9f99-43ef-b299-dc726b8cfe64"
     },
     "$fxv#3": {
       "repo": "Ravindhar216/legal-document-comparison-azure",
-      "tag": "v2.1.0",
+      "tag": "v2.1.1",
       "clientId": "1935e009-9f99-43ef-b299-dc726b8cfe64"
     },
     "newAi": "[equals(parameters('aiMode'), 'new')]",

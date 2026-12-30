@@ -8,7 +8,7 @@ One-click Azure template for the Contract AI backend used by the Legal Document 
 Documents arrive with each request, are read in memory and are never stored. The backend has **no access to SharePoint** and
 **no function key**: people sign in with Microsoft Entra ID, and the backend uses its managed identity for Azure OpenAI.
 
-[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2FRavindhar216%2Flegal-document-comparison-azure%2Fv2.1.0%2Finfra%2Fazuredeploy.json/createUIDefinitionUri/https%3A%2F%2Fraw.githubusercontent.com%2FRavindhar216%2Flegal-document-comparison-azure%2Fv2.1.0%2Finfra%2FcreateUiDefinition.json)
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2FRavindhar216%2Flegal-document-comparison-azure%2Fv2.1.1%2Finfra%2Fazuredeploy.json/createUIDefinitionUri/https%3A%2F%2Fraw.githubusercontent.com%2FRavindhar216%2Flegal-document-comparison-azure%2Fv2.1.1%2Finfra%2FcreateUiDefinition.json)
 
 ## Normal installation: from the SharePoint app
 

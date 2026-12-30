@@ -8,7 +8,7 @@ import { extractBlocks } from "./extract.js";
 import { splitClauses } from "./split.js";
 import { chatJson } from "./ai.js";
 
-const PROMPT_VERSION = "compare-1";
+const PROMPT_VERSION = "compare-2";
 // gpt-4.1-mini Global Standard list prices per 1M tokens (override with settings if they change).
 const PRICE_IN = Number(process.env.COMPARE_PRICE_INPUT_PER_M || 0.4);
 const PRICE_OUT = Number(process.env.COMPARE_PRICE_OUTPUT_PER_M || 1.6);
@@ -21,26 +21,31 @@ You receive the rule (preferred, fallback and red-line positions) and up to ${CA
 
 Rules
 1. "matchedClause": the id of the candidate that covers the same topic as the rule. If none covers it, use "none" and set verdict "missing".
-2. "analysis" (write this BEFORE choosing the verdict): list the key terms and figures in their clause, then test them in this order:
-   a) Does any term meet the red-line description? For each figure write "value vs limit", for example "20 days vs under 60 days: 20 < 60, met" or "3% vs above 3%: 3 > 3 is false, not met".
-      A value EQUAL to an "under", "below", "less than", "above", "over" or "more than" limit does NOT meet it.
-   b) If not, is every term at least as good for us as the fallback? A term equal to the fallback figure is within the fallback.
-   c) Is every term at least as good for us as the preferred position?
-   Keep it short (at most 80 words).
-3. "verdict", judged from OUR side ("ourRole" says which party we are; if empty, infer it from the rule). It MUST agree with the analysis:
-   crosses_red_line: test (a) is met by any term. This wins over every other verdict.
-   meets_preferred: the clause gives us the preferred position or something better for us.
-   within_fallback: worse for us than preferred, but no worse than the fallback position.
-   outside_fallback: worse than the fallback, but no term meets the red-line description.
-   missing: no candidate covers the rule's topic.
+2. "terms": split their clause into its separate terms BEFORE judging it. A right, duty, limit or period of one party is its own term: when the parties are treated differently, list one term for each party, never one for both. For each term give:
+   "who": whose right, duty or limit it is: "us", "other_party" or "both". "ourRole" says which party we are; if empty, infer it from the rule.
+   "statement": one plain-English sentence naming the party and what the clause gives or asks of it.
+   "quote": the exact words of this term (at most 40 words), copied character for character.
+   "test": compare it with the rule. For each figure write "value vs limit", for example "20 days vs under 60 days: 20 < 60, met" or "3% vs above 3%: 3 > 3 is false, not met".
+      A value EQUAL to an "under", "below", "less than", "above", "over" or "more than" limit does NOT meet it. "Without notice", "immediately" and "at any time" mean a notice period of 0 days. "Unlimited" or "no cap" is above every limit.
+   "result", judged from OUR side: "red_line" when it meets the red-line description; "worse_than_fallback"; "fallback" when worse for us than preferred but no worse than the fallback; "preferred" when it is as good for us as the preferred position or better.
+      A right that the other party gains, or that we lose, compared with the preferred position is never "preferred".
+   List at most 8 terms.
+3. "verdict": the result of the WORST term. One good or harmless term never makes up for a bad one.
+   crosses_red_line: any term is "red_line". meets_preferred: every term is "preferred". within_fallback and outside_fallback: the worst term is "fallback" or "worse_than_fallback".
+   missing: no candidate covers the rule's topic (leave "terms" empty).
    unclear: a candidate covers the topic but the text is too vague or incomplete to judge.
+   "analysis": at most 60 words on why the worst term decides the verdict.
 4. Compare figures carefully (days, months, percentages, amounts, notice periods). Words and digits mean the same ("fifteen (15) days" = 15 days).
    If the clause states the same term more than once with different values (for example two different payment periods), judge by the value that is WORST for us, quote that sentence, say in the explanation that the clause contains conflicting terms, and set confidence below 0.6.
-5. Never mention candidate ids (C1, C2, ...) in "analysis" or "explanation"; name the clause by its heading.
+5. Never mention candidate ids (C1, C2, ...) in any text; name the clause by its heading.
 6. "quote": copy the exact words (at most 40 words) from the matched clause that decide the verdict. Copy them character for character. Empty when the verdict is missing.
 7. "explanation": one plain-English sentence saying what their clause says and how it compares with our standard. Only use figures that appear in the clause or the rule.
 8. "confidence": 0 to 1. Use below 0.6 when the match or the verdict is uncertain.
 9. Use only the text given.`;
+
+// What one term means for the whole clause, and which verdict is worse.
+const TERM_VERDICT = { preferred: "meets_preferred", fallback: "within_fallback", worse_than_fallback: "outside_fallback", red_line: "crosses_red_line" };
+const RANK = { meets_preferred: 0, within_fallback: 1, outside_fallback: 2, crosses_red_line: 3 };
 
 function schema(candidateIds) {
   return {
@@ -49,9 +54,24 @@ function schema(candidateIds) {
     schema: {
       type: "object",
       additionalProperties: false,
-      required: ["matchedClause", "analysis", "verdict", "quote", "explanation", "confidence"],
+      required: ["matchedClause", "terms", "analysis", "verdict", "quote", "explanation", "confidence"],
       properties: {
         matchedClause: { type: "string", enum: ["none", ...candidateIds] },
+        terms: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["who", "statement", "quote", "test", "result"],
+            properties: {
+              who: { type: "string", enum: ["us", "other_party", "both"] },
+              statement: { type: "string" },
+              quote: { type: "string" },
+              test: { type: "string" },
+              result: { type: "string", enum: Object.keys(TERM_VERDICT) },
+            },
+          },
+        },
         analysis: { type: "string" },
         verdict: { type: "string", enum: VERDICTS },
         quote: { type: "string" },
@@ -121,9 +141,21 @@ const norm = (t) =>
     .replace(/\s+/g, " ")
     .trim();
 
-function checkVerdict(answer, byId) {
+const NO_NOTICE = /\bwithout\s+(?:(?:any|prior|further|advance|written)\s+)*notice\b|\bno\s+(?:(?:prior|further|advance|written)\s+)*notice\b/i;
+const sentence = (t) => (/[.!?]$/.test(t) ? t : `${t}.`);
+
+function checkVerdict(given, byId, rule) {
   const reasons = [];
+  let answer = given;
   let { verdict, matchedClause } = answer;
+  const terms = (Array.isArray(answer.terms) ? answer.terms : []).filter((t) => t && TERM_VERDICT[t.result]);
+  const worst = terms.reduce((w, t) => (!w || RANK[TERM_VERDICT[t.result]] > RANK[TERM_VERDICT[w.result]] ? t : w), null);
+  // One harmless term must not hide a harmful one: the worst term decides, whatever the AI concluded overall.
+  if (worst && verdict in RANK && RANK[TERM_VERDICT[worst.result]] > RANK[verdict]) {
+    verdict = TERM_VERDICT[worst.result];
+    answer = { ...answer, quote: worst.quote, analysis: `${sentence(worst.statement.trim())} ${worst.test}`.trim(), explanation: `${sentence(worst.statement.trim())} ${DESCRIPTION[verdict]}` };
+    reasons.push("The AI's overall verdict was milder than its own test of one term; the stricter result is shown");
+  }
   let confidence = Math.max(0, Math.min(1, Number(answer.confidence) || 0));
   const clause = byId.get(matchedClause) || null;
   if (verdict !== "missing" && !clause) {
@@ -131,6 +163,11 @@ function checkVerdict(answer, byId) {
     reasons.push("The AI gave a verdict without naming a matching clause");
   }
   if (verdict === "missing" && clause) matchedClause = "none";
+  // Ending or changing something without notice is a serious one-sided right: it may not pass unless it was tested.
+  if (clause && RANK[verdict] < RANK.outside_fallback && NO_NOTICE.test(clause.text) && !NO_NOTICE.test(`${rule.preferred} ${rule.fallback}`) && !terms.some((t) => NO_NOTICE.test(`${t.statement} ${t.quote}`))) {
+    verdict = "unclear";
+    reasons.push("The clause lets a party act without notice, and the AI did not test that");
+  }
   if (clause && verdict !== "missing") {
     if (!answer.quote.trim()) reasons.push("The AI gave no quote from the clause");
     else if (!norm(clause.text).includes(norm(answer.quote)) && !norm(clause.heading).includes(norm(answer.quote))) {
@@ -141,12 +178,15 @@ function checkVerdict(answer, byId) {
   // Small models sometimes call a value EQUAL to an "above/under" limit a red line. Their reasoning
   // usually shows it ("1.5 = 1.5", "is false", "does not meet"), so send those cases to a person.
   const doubtful = /\bno red[- ]line\b|\bis false\b|\bdoes not meet\b|\bnot (above|under|below|over|more than|less than)\b|(\d+(?:\.\d+)?)\s*=\s*\2(?!\d)/i;
-  if (verdict === "crosses_red_line" && doubtful.test(answer.analysis || "")) {
+  // With terms, only the tests of the red-line terms count: another term may rightly say "is false".
+  const redTerms = terms.filter((t) => t.result === "red_line");
+  const redTests = redTerms.length ? redTerms.map((t) => t.test || "") : [answer.analysis || ""];
+  if (verdict === "crosses_red_line" && redTests.every((t) => doubtful.test(t))) {
     reasons.push("The AI's reasoning suggests a limit may not be crossed (a value equals the limit); please confirm the red line");
     confidence = Math.min(confidence, 0.45);
   }
   if (confidence < 0.6) reasons.push("AI confidence below 0.6");
-  return { verdict, clause: verdict === "missing" ? null : clause, confidence, reasons };
+  return { verdict, clause: verdict === "missing" ? null : clause, confidence, reasons, answer };
 }
 
 // ---------- findings in the existing app's LDC_FindingsJson format ----------
@@ -257,7 +297,7 @@ export async function compareDocument(input, log = () => {}) {
           candidates: cands.map((c) => ({ id: c.id, heading: c.heading, text: c.text })),
         },
         schema(cands.map((c) => c.id)),
-        700,
+        1400,
         cfg.compareDeployment,
       );
     } catch (e) {
@@ -271,7 +311,8 @@ export async function compareDocument(input, log = () => {}) {
       const best = cands[0] || null;
       return { rule, answer: { quote: "", explanation: "", analysis: "" }, check: { verdict: best ? "unclear" : "missing", clause: best, confidence: 0, reasons: [`No AI verdict: ${ai.error}`] } };
     }
-    return { rule, answer: ai.answer, check: checkVerdict(ai.answer, byId) };
+    const check = checkVerdict(ai.answer, byId, rule);
+    return { rule, answer: check.answer, check };
   });
 
   let n = 0;
